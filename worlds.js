@@ -449,7 +449,8 @@ function create(env) {
     sc.traverse(o => { if (o.isMesh && o.geometry && o.geometry.attributes.position && !SF_SKIP.test(o.name || '')) items.push(o); });
 
     /* 1) Materiallar bo'yicha guruhlash (1741 ta mesh -> ~80 ta chizish chaqiruvi) */
-    const groups = new Map(), TILE = 64, _c = new V3();   // material + 110 m li katak: kamera ko'rmagan qismlar chizilmaydi (frustum culling)
+    const QS = new URLSearchParams(location.search), FS = QS.get('fs') === '1';   // ?fs=1 — orqa yuzlar chizilmaydi (GPU yengillashadi)
+    const groups = new Map(), TILE = +QS.get('tile') || 64, _c = new V3();   // ?tile=128 — katta bo'laklar (chizish chaqiruvlari kamayadi)   // material + 110 m li katak: kamera ko'rmagan qismlar chizilmaydi (frustum culling)
     for (const o of items) {
       const mt = Array.isArray(o.material) ? o.material[0] : o.material, g = o.geometry, n = g.attributes.position.count, ni = g.index ? g.index.count : n;
       if (!g.boundingBox) g.computeBoundingBox(); g.boundingBox.getCenter(_c).applyMatrix4(o.matrixWorld);
@@ -510,14 +511,14 @@ function create(env) {
       let m = matCache.get(mt.uuid); if (m) return m;
       if (mt.map) { shrink(mt.map, /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 1024 : 2048); mt.map.anisotropy = maxAni; }
       const leaf = mt.transparent && mt.map && /tree|bush|atlas/i.test(mt.name || '');
-      m = new THREE.MeshLambertMaterial({ color: mt.color ? mt.color.clone() : 0xffffff, map: mt.map || null, side: THREE.DoubleSide, alphaTest: leaf ? .45 : (mt.alphaTest || 0), transparent: leaf ? false : mt.transparent, opacity: mt.opacity === undefined ? 1 : mt.opacity, depthWrite: leaf ? true : mt.depthWrite });
+      m = new THREE.MeshLambertMaterial({ color: mt.color ? mt.color.clone() : 0xffffff, map: mt.map || null, side: (FS && !leaf && !mt.transparent && !mt.alphaTest) ? THREE.FrontSide : THREE.DoubleSide, alphaTest: leaf ? .45 : (mt.alphaTest || 0), transparent: leaf ? false : mt.transparent, opacity: mt.opacity === undefined ? 1 : mt.opacity, depthWrite: leaf ? true : mt.depthWrite });
       matCache.set(mt.uuid, m); return m;
     };
     for (const gr of groups.values()) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(gr.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(gr.nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(gr.uv, 2)); g.setIndex(new THREE.BufferAttribute(gr.idx, 1));
       g.computeBoundingSphere();   /* oldindan: aks holda kamera yangi bo'lakka birinchi marta kirganda butun bo'lak uchlari sanalib o'yin qotardi */
-      const m = new THREE.Mesh(g, matFor(gr.mt)); m.matrixAutoUpdate = false; root.add(m); const bs = g.boundingSphere; tiles.push({ m, x: bs.center.x, y: bs.center.y, z: bs.center.z, r: bs.radius });
+      const m = new THREE.Mesh(g, matFor(gr.mt)); m.matrixAutoUpdate = false; root.add(m); const bs = g.boundingSphere; tiles.push({ m, x: bs.center.x, y: bs.center.y, z: bs.center.z, r: bs.radius, tris: gr.idx.length / 3, d: 0 });
     }
     const skyM = gradSky(0x3d86e0, ENV.sf.fog); root.add(skyM); skyMesh = skyM; if (cur && cur.name === 'sf') applySky();
 
@@ -566,6 +567,9 @@ function create(env) {
 
   /* ---------- Boshqaruv ---------- */
   let cur = null, armed = true, T = 0;
+  /* UCHBURCHAK BYUDJETI: kadrda chiziladigan uchburchaklar soni chegaralanadi. Kameraga eng yaqin bo'laklar birinchi chiziladi,
+     byudjet tugagach uzoqroqlari chizilmaydi, tuman (fog) esa o'sha chegaragacha yaqinlashadi — shuning uchun chekka sezilmaydi. */
+  let triBudget = Infinity, fogFar = SF_FAR; const _cand = [], _sph = new THREE.Sphere(), byD = (a, b) => a.d - b.d;
   const proms = {};
   function loadWorld(name) {
     if (name !== 'sf') return Promise.reject(new Error('Dunyo yo\'q: ' + name));
@@ -610,11 +614,31 @@ function create(env) {
     get cur() { return cur; },
     /* Radiusdan tashqaridagi bo'laklar umuman chizilmaydi (kadr CPU/GPU tejaladi); kamera ko'rmagan tomonni three.js frustum bilan o'zi tashlaydi.
        p — kamera o'rni. Qaytaradi: chizilayotgan bo'laklar soni */
-    cull(p) {
-      if (!cur || !cur.tiles) return 0; const R = SF_FAR * viewK + 8; let n = 0;
-      for (let i = 0; i < cur.tiles.length; i++) { const t = cur.tiles[i], dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z, rr = R + t.r, v = dx * dx + dy * dy + dz * dz < rr * rr; if (t.m.visible !== v) t.m.visible = v; if (v) n++; }
+    cull(p, fr) {   // fr — kamera frustumi (ixtiyoriy): byudjet faqat ko'rinadigan bo'laklarga sarflanadi
+      if (!cur || !cur.tiles) return 0;
+      const full = SF_FAR * viewK, R = full + 8, tl = cur.tiles; let n = 0; _cand.length = 0;
+      for (let i = 0; i < tl.length; i++) {
+        const t = tl[i], dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z, rr = R + t.r, d2 = dx * dx + dy * dy + dz * dz;
+        let v = d2 < rr * rr;
+        if (v && fr) { _sph.center.set(t.x, t.y, t.z); _sph.radius = t.r; v = fr.intersectsSphere(_sph); }
+        if (v) { t.d = Math.max(0, Math.sqrt(d2) - t.r); _cand.push(t); }
+        else if (t.m.visible) t.m.visible = false;
+      }
+      let cut = Infinity;
+      if (triBudget < Infinity && _cand.length > 1) _cand.sort(byD);
+      let sum = 0, ok = true;
+      for (let i = 0; i < _cand.length; i++) {
+        const t = _cand[i];
+        if (ok && triBudget < Infinity) { sum += t.tris; if (sum > triBudget && i > 0) { ok = false; cut = t.d; } }
+        if (t.m.visible !== ok) t.m.visible = ok;
+        if (ok) n++;
+      }
+      const tgt = cut < Infinity ? Math.min(full, Math.max(cut + 25, 70)) : full;
+      fogFar += (tgt - fogFar) * .06; if (fogFar > full) fogFar = full;
+      S.fog.far = fogFar; S.fog.near = Math.min(SF_NEAR * viewK, fogFar * .3);
       return n;
     },
+    setTriBudget(n) { triBudget = n > 0 ? n : Infinity; },
     tileCount() { return cur && cur.tiles ? cur.tiles.length : 0; },
     setView(k) { viewK = k; if (cur) { applyEnv(cur.name); } applyView(); },
     setSky(a, b, k) { sfSky = { a, b, k }; if (cur && cur.name === 'sf') applySky(); },

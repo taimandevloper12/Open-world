@@ -17,7 +17,7 @@ if (!window.XonaWorlds) { $('#lt').textContent = 'worlds.js topilmadi'; return; 
 if (!window.XonaClimb || !window.XonaRig || !window.XonaUI) { $('#lt').textContent = 'climb.js / rig.js / ui.js topilmadi (index.html da ulang)'; return; }
 const { Mover } = XonaClimb;
 
-const R = new THREE.WebGLRenderer({ canvas: $('#c'), antialias: Q.get('aa') !== '0', powerPreference: 'high-performance', stencil: false });   // ?aa=0 — antialias o'chiq (juda zaif telefon uchun)
+const R = new THREE.WebGLRenderer({ canvas: $('#c'), antialias: Q.get('aa') ? Q.get('aa') !== '0' : !(MOB && (devicePixelRatio || 1) >= 2), powerPreference: 'high-performance', stencil: false });   // ?aa=0 — antialias o'chiq (juda zaif telefon uchun)
 const S = new THREE.Scene(), cam = new THREE.PerspectiveCamera(50, 1, .2, 380);
 const WLD = XonaWorlds.create({ THREE, GLTFLoader, scene: S, renderer: R, camera: cam, sf: Q.get('sf') || 'car_driving_simulator_sf_-_san_francisco.glb' });
 
@@ -28,7 +28,16 @@ const WLD = XonaWorlds.create({ THREE, GLTFLoader, scene: S, renderer: R, camera
    Yaxshilansa teskari tartibda tiklanadi. Tiklangach darrov yana sekinlashsa, o'sha pog'ona 90 s ga bloklanadi (tebranmasin).
    ?pr=1.5 — maksimal piksel nisbati; piksel soni PX_BUDGET dan oshmaydi (4K / katta planshetda ortiqcha yuk bo'lmasin) ---- */
 const ADAPT = Q.get('adapt') === '1', VIEW_FIXED = +Q.get('view') || .7;   // sukut bo'yicha sifat QAT'IY (L0): pog'onalar o'chiq. ?adapt=1 — avtomatik pog'onalar, ?view=1 — chizish radiusi koeffitsienti (1 = 300 m)
-const QPR = +Q.get('pr') || 2, VIEW_MAX = 1.15, VIEW_MIN = .45, HD_H = 720, PX_BUDGET = MOB ? 2.6e6 : 4.5e6;
+/* ---- uchburchak byudjeti: GPU yukini bevosita cheklaydi. ?tri=150000 — qat'iy chegara; sukutda FPS ga qarab o'zi moslanadi ---- */
+const TRI_OFF = Q.get('tri') === '0', TRI_FIX = TRI_OFF || +Q.get('tri') > 0, TRI_BASE = TRI_OFF ? 0 : TRI_FIX ? +Q.get('tri') : (MOB ? 170e3 : 600e3);   // ?tri=0 — byudjet o'chiq (taqqoslash uchun)
+let triB = TRI_BASE, triGood = 0, triHold = 0; WLD.setTriBudget(triB);
+function triGov(f, t) {
+  if (TRI_FIX || document.hidden || csOpen || $('#ld').style.display !== 'none' || t < Math.max(govHold, triHold)) { triGood = 0; return; }
+  if (f < 40) { triGood = 0; triB = Math.max(45e3, triB * .82); triHold = t + 700; WLD.setTriBudget(triB); }     // sekin — byudjet kamayadi
+  else if (f > 55) { if (++triGood >= 8 && triB < TRI_BASE * 2.2) { triGood = 0; triB = Math.min(TRI_BASE * 2.2, triB * 1.07); triHold = t + 700; WLD.setTriBudget(triB); } }   // ~4 s barqaror yaxshi — sekin oshadi
+  else triGood = 0;
+}
+const QPR = +Q.get('pr') || 2, VIEW_MAX = 1.15, VIEW_MIN = .45, HD_H = 720, PX_BUDGET = MOB ? 2.0e6 : 4.5e6;
 let viewK = VIEW_MAX, curPR = 0, lvl = 0, steps = [], vLow = 0, vHigh = 0, govHold = 0, qRef = 60, cpuMs = 0, cpuN = 0, lastUp = { t: -1e9, l: 0 }; const banned = {};
 try { if (ADAPT) lvl = Math.max(0, Math.min(7, parseInt(localStorage.getItem('sf_lvl'), 10) || 0)); else localStorage.removeItem('sf_lvl'); } catch (e) {}   // oxirgi barqaror pog'ona: keyingi safar qotishsiz boshlanadi
 const sameStep = (a, b) => a.v === b.v && Math.abs(a.p - b.p) < .01;
@@ -50,11 +59,9 @@ addEventListener('resize', fit); fit();
 /* ---- yuklash ---- */
 const mkLoader = () => { const l = new GLTFLoader(); if (DRACO) l.setDRACOLoader(DRACO); if (MESHOPT) l.setMeshoptDecoder(MESHOPT); return l; };
 const load = (u, onP) => new Promise((ok, no) => mkLoader().load(u, ok, onP, no));
-/* Personajlar: faqat shu 4 ta fayl (Taiman, Martin, 2 ta qiz). Animatsiyalar shu fayllarning ichidan olinadi. */
+/* Personajlar: faqat shu 2 ta fayl (Taiman, Alia). Animatsiyalar shu fayllarning ichidan olinadi. */
 const CHAR_DEFS = [
   { id: 'taiman', name: 'Taiman', icon: 'user', url: 'Taiman.glb' },
-  { id: 'martin', name: 'Martin', icon: 'user', url: 'martin.glb' },
-  { id: 'girl', name: 'Leda', icon: 'user-round', url: 'girl.glb' },
   { id: 'girl2', name: 'Alia', icon: 'user-round', url: 'girl2.glb' }
 ];
 const ST = {}; CHAR_DEFS.forEach(d => { ST[d.id] = { p: 0, mb: 0, s: 'load', msg: '' }; });
@@ -115,6 +122,7 @@ CHARS.forEach(d => (GLT[d.id].animations || []).forEach(c => {
 if (!ANIM_ID) { $('#lt').textContent = 'Animatsiyalar topilmadi: ' + CHARS.map(d => d.url).join(', ') + ' ichida animatsiyalar bo\'lishi kerak'; return; }
 const ADV_HIPS = .9417;   // tirmashish (climb.js) jadvali mo'ljallangan tos balandligi — personaj masshtabi shunga nisbatan hisoblanadi
 const has = n => !!clips[n];
+const MORPH_USED = Object.values(clips).some(c => c.tracks.some(t => /morphTargetInfluences/.test(t.name)));   // hech bir klip yuz shakllarini ishlatmasa — morph ma'lumotlari GPU ga behuda yuk
 const pick = (...ns) => ns.find(has) || Object.keys(clips)[0];
 const LOCO = { idle: pick('Idle'), walk: pick('Walk', 'Idle'), run: pick('Run', 'Walk'), air: pick('Jump (in air)', 'Fall', 'Idle') };
 
@@ -271,7 +279,41 @@ function footTick() {
 }
 
 /* ---- rekvizitlar: telefon (chap qo'lda), qilich, to'pponcha (WeaponR) ---- */
-function makeProps(rig) {
+/* ---- SPORT JIHOZLARI (gantel, shtanga, girya): animatsiyada qo'l suyaklariga qarab har kadr joylanadi ---- */
+function makeGymProps(rig, scene) {
+  const P = {}, B = rig.bones; if (!B.LeftHand || !B.RightHand || !B.LeftForeArm || !B.RightForeArm) return P;
+  const X = new THREE.Vector3(1, 0, 0), ONE = new THREE.Vector3(1, 1, 1);
+  const chrome = lam(0xdfe4e9), iron = lam(0x22262c), red = lam(0xb3262b), bellM = lam(0x2b3037);
+  const cyl = (g, rt, rb, h, seg, mat, x) => { const geo = new THREE.CylinderGeometry(rt, rb, h, seg); geo.rotateZ(Math.PI / 2); return mk(g, geo, mat, x, 0, 0); };   // o'qi X bo'ylab
+  const lg = new THREE.Vector3(), rg = new THREE.Vector3(), ld = new THREE.Vector3(), rd = new THREE.Vector3(), lat = new THREE.Vector3(), tp = new THREE.Vector3(), dd = new THREE.Vector3();
+  const bx = new THREE.Vector3(), by = new THREE.Vector3(), bz = new THREE.Vector3(), q = new THREE.Quaternion(), m4 = new THREE.Matrix4(), inv = new THREE.Matrix4();
+  const grip = (h, f, g, d) => { g.setFromMatrixPosition(h.matrixWorld); d.setFromMatrixPosition(f.matrixWorld); d.subVectors(g, d); if (d.lengthSq() < 1e-8) d.set(0, -1, 0); d.normalize(); g.addScaledVector(d, .05); };
+  const info = () => {
+    hero.updateMatrixWorld(true); inv.copy(scene.matrixWorld).invert();
+    grip(B.LeftHand, B.LeftForeArm, lg, ld); grip(B.RightHand, B.RightForeArm, rg, rd);
+    lat.subVectors(rg, lg); if (lat.lengthSq() < .0025) lat.set(1, 0, 0).transformDirection(scene.matrixWorld); lat.normalize();
+  };
+  const place = (o, pos, quat) => { m4.compose(pos, quat, ONE); o.matrix.multiplyMatrices(inv, m4); o.matrixAutoUpdate = false; o.matrixWorldNeedsUpdate = true; };
+  const done = (g, k, upd) => { g.visible = false; g.userData.upd = upd; scene.add(g); P[k] = g; };
+  /* gantel: har qo'lda bittadan */
+  const dumb = () => { const g = new THREE.Group(); cyl(g, .016, .016, .16, 10, chrome, 0); for (const s of [-1, 1]) { cyl(g, .06, .06, .055, 6, iron, s * .1); cyl(g, .028, .028, .03, 10, chrome, s * .065); } return g; };
+  const dg = new THREE.Group(), dl = dumb(), dr = dumb(); dg.add(dl, dr);
+  done(dg, 'dumbbell', () => { info(); q.setFromUnitVectors(X, lat); place(dl, lg, q); place(dr, rg, q); });
+  /* shtanga: ikki qo'l o'rtasida, o'qi qo'llarni tutashtiruvchi chiziq bo'ylab */
+  const bar = new THREE.Group(); cyl(bar, .014, .014, 2.2, 10, chrome, 0);
+  for (const s of [-1, 1]) { cyl(bar, .024, .024, .45, 10, chrome, s * .88); cyl(bar, .225, .225, .04, 22, iron, s * .72); cyl(bar, .17, .17, .032, 22, red, s * .765); cyl(bar, .032, .032, .035, 10, chrome, s * .81); }
+  done(bar, 'barbell', () => { info(); tp.addVectors(lg, rg).multiplyScalar(.5); q.setFromUnitVectors(X, lat); place(bar, tp, q); });
+  /* girya: dastasi qo'llarda, tanasi qo'l yo'nalishi bo'ylab osilib turadi */
+  const kb = new THREE.Group(), body = mk(kb, new THREE.SphereGeometry(.105, 18, 14), bellM, 0, 0, 0); body.scale.y = .95;
+  mk(kb, new THREE.TorusGeometry(.065, .014, 8, 20), bellM, 0, .165, 0);
+  done(kb, 'kettle', () => {
+    info(); tp.addVectors(lg, rg).multiplyScalar(.5); dd.addVectors(ld, rd).normalize(); by.copy(dd).negate();
+    bx.copy(lat).addScaledVector(by, -lat.dot(by)); if (bx.lengthSq() < 1e-6) bx.set(1, 0, 0); bx.normalize(); bz.crossVectors(bx, by);
+    q.setFromRotationMatrix(m4.makeBasis(bx, by, bz)); tp.addScaledVector(dd, .165); place(kb, tp, q);
+  });
+  return P;
+}
+function makeProps(rig, scene) {
 const props = {};
 if (rig.bones.LeftHand) {
   const g = new THREE.Group(), body = lam(0x15181d), scr = new THREE.MeshBasicMaterial({ color: 0x66b8ff });
@@ -287,12 +329,13 @@ if (rig.bones.WeaponR) {
   mk(pw, new THREE.BoxGeometry(.035, .045, .22), metal, 0, 0, .12); mk(pw, new THREE.BoxGeometry(.032, .11, .045), metal, 0, -.065, .03);
   pw.rotation.x = -Math.PI / 4; pg.add(pw); pg.visible = false; rig.bones.WeaponR.add(pg); props.pistol = pg;
 }
+if (scene) Object.assign(props, makeGymProps(rig, scene));
 return props;
 }
-const showProp = n => { const k = /sword/i.test(n) ? 'sword' : /pistol/i.test(n) ? 'pistol' : /^(Texting|Phone call)/.test(n) ? 'phone' : ''; for (const p in props) props[p].visible = (p === k); };
+const showProp = n => { const k = /dumbbell/i.test(n) ? 'dumbbell' : /kettlebell/i.test(n) ? 'kettle' : /barbell|deadlift/i.test(n) ? 'barbell' : /sword/i.test(n) ? 'sword' : /pistol/i.test(n) ? 'pistol' : /^(Texting|Phone call)/.test(n) ? 'phone' : ''; for (const p in props) props[p].visible = (p === k); };
 
 /* =====================================================================
-   PERSONAJLAR: Taiman.glb, martin.glb (yigitlar), girl.glb (Leda), girl2.glb (Alia) — har biri alohida fayl.
+   PERSONAJLAR: Taiman.glb, girl2.glb (Alia) — har biri alohida fayl.
    Animatsiyalar shu fayllarning ichidan olinadi (suyak nomlari bir xil bo'lishi kerak: Hips, Spine, LeftArm ...).
    Fayli yo'q personaj karuselda ko'rinmaydi.
    ===================================================================== */
@@ -315,17 +358,37 @@ function entStats(scene) {      // model og'irligini o'lchaydi (uchburchak, teks
   });
   return { tris: Math.round(tris), verts, meshes, bones, morph, tex: seen.size, texMax };
 }
+/* Modelning HAQIQIY (suyaklar bilan) o'lchami. Box3.setFromObject() skinli mesh uchun faqat geometriya qutisini oladi — armatura masshtabi (masalan 0.01) yoki
+   boshqa birlikda eksport qilingan modelda (Alia) quti noto'g'ri chiqib, model ~0.0001 m bo'lib qolardi (ko'rinmas). Bu yerda uchlar suyak transformi bilan sanaladi. */
+const _bv = new THREE.Vector3();
+function bodyBox(root) {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  root.traverseVisible(o => {   // yashirin jihozlar (qilich, shtanga) o'lchamga kirmasin
+    if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+    const pa = o.geometry.attributes.position, n = pa.count, st = Math.max(1, Math.floor(n / 6000)), sk = o.isSkinnedMesh && o.skeleton && o.geometry.attributes.skinIndex && o.applyBoneTransform;
+    if (sk) o.skeleton.bones.forEach(b => b.updateMatrixWorld(true));
+    for (let i = 0; i < n; i += st) {
+      _bv.fromBufferAttribute(pa, i);
+      if (sk) o.applyBoneTransform(i, _bv);
+      _bv.applyMatrix4(o.matrixWorld); if (isFinite(_bv.x + _bv.y + _bv.z)) box.expandByPoint(_bv);
+    }
+  });
+  const h = box.max.y - box.min.y;
+  if (box.isEmpty() || !isFinite(h) || h < 1e-5) return new THREE.Box3().setFromObject(root);   // zaxira: eski usul
+  return box;
+}
 function buildEnt(scene) {
   const hips = scene.getObjectByName('Hips'); let k = 1;
   if (hips && baseHipsY > 1e-4) k = hips.position.y / baseHipsY;
-  scene.updateMatrixWorld(true); const bb = new THREE.Box3().setFromObject(scene), sc = 1.75 / Math.max(.1, bb.max.y - bb.min.y);
+  scene.updateMatrixWorld(true); const bb = bodyBox(scene), sc = 1.75 / Math.max(.1, bb.max.y - bb.min.y);
   const st = entStats(scene); scene.scale.setScalar(sc); scene.position.y = -bb.min.y * sc;
   /* og'ir model (katta tekstura / ko'p uchburchak): tekstura 1024 gacha kichraytiriladi, og'ir morph (yuz shakllari) o'chiriladi */
   const heavy = st.texMax > 2048 || st.tris > 200000; TEXCAP = heavy ? Math.min(TEXCAP0, 1024) : TEXCAP0;
-  scene.traverse(o => { if (o.isMesh && o.geometry && o.geometry.morphAttributes && o.geometry.morphAttributes.position && o.geometry.morphAttributes.position.length * o.geometry.attributes.position.count > 1.5e6) { o.geometry.morphAttributes = {}; o.morphTargetInfluences = undefined; o.morphTargetDictionary = undefined; } });
+  scene.traverse(o => { if (o.isMesh && o.geometry && o.geometry.morphAttributes && o.geometry.morphAttributes.position && (!MORPH_USED || o.geometry.morphAttributes.position.length * o.geometry.attributes.position.count > 1.5e6)) { o.geometry.morphAttributes = {}; o.morphTargetInfluences = undefined; o.morphTargetDictionary = undefined; } });
   scene.traverse(toLambert); TEXCAP = TEXCAP0;
   scene.updateMatrixWorld(true); const cs = hips ? Math.max(.5, Math.min(1.6, new THREE.Vector3().setFromMatrixPosition(hips.matrixWorld).y / ADV_HIPS)) : 1;   // tirmashish masshtabi: personaj o'lchami / ADV_HIPS
-  const cl = hipsScaleClips(k), a = makeAnim(scene, cl), r = XonaRig.createRig(THREE, scene), p = makeProps(r); a.play(LOCO.idle);
+  const cl = hipsScaleClips(k), a = makeAnim(scene, cl), r = XonaRig.createRig(THREE, scene), p = makeProps(r, scene); a.play(LOCO.idle);
   console.log('[ent]', st); return { m: scene, anim: a, rig: r, props: p, cs, cl, st };
 }
 async function getEnt(id) {
@@ -345,6 +408,8 @@ async function selectChar(id) {
   if (ent) hero.remove(ent.m);
   ent = e; anim = e.anim; rig = e.rig; props = e.props; CFG.S = e.cs; hero.add(e.m); clearAct(); showProp(''); anim.play(LOCO.idle, { fade: 0 });
   curChar = id; saveChar(id); refreshPickers(); setPickMsg('');
+  const dupe = botOf(id); if (dupe) { disposeBot(dupe); bots.splice(bots.indexOf(dupe), 1); }   // yangi qahramonning nusxasi bot bo'lib qolmasin
+  if (gameOn) populateBots();
 }
 { const sv = savedChar(), id = CHARS.some(c => c.id === sv) ? sv : CHARS[0].id; ents[id] = buildEnt(SRC[id]); ent = ents[id]; anim = ent.anim; rig = ent.rig; props = ent.props; hero.add(ent.m); curChar = id; }
 
@@ -418,6 +483,15 @@ function phoneTap() { if (carOn || sit || mv.climbing || phoneMode) return; if (
 const CONTACTS = CHARS.map(d => ({ id: d.id, name: d.name, icon: d.icon, kind: 'bot', gender: d.id === 'girl' || d.id === 'girl2' ? 'f' : 'm' }));   // kontaktlar = personajlar (ro'yxat: CHAR_DEFS)
 const cdef = id => CONTACTS.find(c => c.id === id);
 const bots = [], MAXB = MOB ? 3 : 5;
+/* ---- BOTLAR UCHUN CPU BYUDJETI: botlarning kadrdagi hisob vaqti BOT_MS dan oshmaydi (CPU doim bo'sh joyga ega). Eng yaqin bot har kadr yangilanadi,
+   qolganlari byudjet tugasa keyingi kadrga qoladi; ko'rinmagan botlar kamdan-kam (har 4–8 kadrda) hisoblanadi; ko'rinadigan botlar soni botCap dan oshmaydi. ---- */
+let botCap = MAXB, botBad = 0, botOk = 0; const BOT_MS = MOB ? 3 : 4, _bd = (a, b) => a.dist - b.dist;
+function botGov(bm, t) {   // botlar byudjetga yaqinlashsa animatsiya siyraklashadi / soni kamayadi; bo'sh bo'lsa tiklanadi
+  if (document.hidden || csOpen || $('#ld').style.display !== 'none' || t < govHold) return;
+  if (bm > BOT_MS * .8) { botOk = 0; if (botBad < 3) botBad++; else if (botCap > 2) botCap--; }
+  else if (bm < BOT_MS * .4) { if (++botOk >= 6) { botOk = 0; if (botCap < MAXB) botCap++; else if (botBad > 0) botBad--; } }
+  else botOk = 0;
+}
 const botOf = id => bots.find(b => b.def.id === id);
 function plate(text) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d');
@@ -435,7 +509,7 @@ function findPath(sx, sz, gx, gz) {
   const pop = () => { const top = hp[0], last = hp.pop(); if (hp.length) { hp[0] = last; let c = 0; for (;;) { const l = c * 2 + 1, r = l + 1; let m = c; if (l < hp.length && hp[l][0] < hp[m][0]) m = l; if (r < hp.length && hp[r][0] < hp[m][0]) m = r; if (m === c) break; const t = hp[m]; hp[m] = hp[c]; hp[c] = t; c = m; } } return top; };
   const h = (i, j) => Math.hypot(i - gi, j - gj); let n = 0, goal = null;
   while (hp.length && n++ < 2500) {
-    if ((n & 63) === 0 && performance.now() - t0 > 10) break;   // kadrni qotirmaslik uchun 10 ms dan oshmaydi
+    if ((n & 63) === 0 && performance.now() - t0 > 4) break;   // kadrni qotirmaslik uchun 4 ms dan oshmaydi
     const [, ci, cj] = pop();
     if (Math.abs(ci - gi) <= 1 && Math.abs(cj - gj) <= 1) { goal = [ci, cj]; break; }
     const cg = WLD.ground((ci + .5) * C, (cj + .5) * C), c0 = cost.get(key(ci, cj));
@@ -461,8 +535,14 @@ function makeBot(def) {
   const bs = ents[def.id] || (SRC[def.id] ? (ents[def.id] = buildEnt(SRC[def.id])) : (Object.values(ents).find(e => e !== ent) || ent)), grp = new THREE.Group(), mod = SU.clone(bs.m);
   mod.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; const f = mt => { const c = mt.clone(); if (def.tint != null) c.color = new THREE.Color(def.tint); return c; }; o.material = Array.isArray(o.material) ? o.material.map(f) : f(o.material); });
   grp.add(mod); grp.add(plate(def.name)); S.add(grp);
+  /* himoya: klon o'lchami odamga yaqin bo'lmasa (juda kichik/katta — ko'rinmas bo'lib qoladi) 1.75 m ga keltiriladi */
+  { const bh = bodyBox(mod), hh = bh.max.y - bh.min.y;
+    if (isFinite(hh) && hh > 1e-5 && (hh < 1.2 || hh > 2.6)) {
+      console.warn('[bot] ' + def.name + ' balandligi ' + hh.toFixed(4) + ' m — 1.75 m ga keltirildi');
+      mod.scale.multiplyScalar(1.75 / hh); const b2 = bodyBox(mod); mod.position.y -= b2.min.y;
+    } else console.log('[bot] ' + def.name + ' balandligi ' + hh.toFixed(2) + ' m'); }
   const a = makeAnim(mod, bs.cl), r = XonaRig.createRig(THREE, mod), bm = new Mover(Wd, { r: .35, cfg: Object.assign({}, BOTCFG, { S: bs.cs }) });
-  const b = { def, grp, mod, anim: a, rig: r, mv: bm, face: 0, state: 'come', st: 0, stuck: 0, side: 0, sideT: 0, t0: T, nextIdle: T + 6, hurtT: 0, gone: false, path: null, pi: 0, pT: 0, nextPath: 0, bestD: 1e9, bestT: T, vis: true, dist: 0, acc: 0, fr: 0 };
+  const b = { def, grp, mod, anim: a, rig: r, mv: bm, face: 0, state: 'come', st: 0, stuck: 0, side: 0, sideT: 0, t0: T, nextIdle: T + 6, hurtT: 0, gone: false, path: null, pi: 0, pT: 0, nextPath: 0, bestD: 1e9, bestT: T, vis: true, dist: 0, acc: 0, fr: 0, k: (Math.random() * 8) | 0, ae: 1 };
   a.play(LOCO.idle);
   b.hurt = (fx, fz, heavy) => {
     if (b.state === 'leave' || b.mv.climbing) return; b.state = 'hurt';
@@ -474,7 +554,7 @@ function makeBot(def) {
   b.update = dt => {
     const m2 = b.mv, dx = mv.x - m2.x, dz = mv.z - m2.z, d = Math.hypot(dx, dz);
     let ix = 0, iz = 0, spd = 0, look = Math.atan2(dx, dz);
-    if (b.state === 'hurt') { if (T >= b.hurtT) b.state = d < 3.5 ? 'idle' : 'come'; }
+    if (b.state === 'hurt') { if (T >= b.hurtT) b.state = (d < 3.5 || b.amb) ? 'idle' : 'come'; }
     else if (b.state === 'come') {
       if (d < 2.6) { b.state = 'greet'; b.st = T; b.gd = Math.max(1.8, (voicePlay(def, 'hi') || 0) + .5); if (has('Wave')) b.anim.play('Wave', { loop: false, fade: .15 }); }
       else {
@@ -488,15 +568,18 @@ function makeBot(def) {
       }
     } else if (b.state === 'greet') { if (T - b.st > (b.gd || 1.8)) { b.state = 'idle'; b.nextIdle = T + 5 + Math.random() * 6; b.st = 0; } }
     else if (b.state === 'idle') {
-      if (d > 7) b.state = 'come';
+      if (b.amb) { look = b.face; strollTick(b, dt, m2); }
+      if (b.amb && b.wx !== undefined) { ix = b._ix || 0; iz = b._iz || 0; spd = 1.9; }   // shaharda sayr qilib yuribdi
+      else if (!b.amb && d > 7) b.state = 'come';
       else if (T > b.nextIdle) { b.nextIdle = T + 6 + Math.random() * 8; const L = ['Look around', 'Talk with gestures', 'Laugh', 'Clap', 'Thumbs up'].filter(has); if (L.length) { const n = L[Math.floor(Math.random() * L.length)]; b.anim.play(n, { loop: false, fade: .2 }); b.st = T + clips[n].duration; } }
     } else if (b.state === 'dance') { if (T > b.st) b.state = 'idle'; }
-    else if (b.state === 'leave') { const l = Math.hypot(b.ax - m2.x, b.az - m2.z); ix = (b.ax - m2.x) / (l || 1); iz = (b.az - m2.z) / (l || 1); spd = 3; if (T > b.st) b.gone = true; }
+    else if (b.state === 'leave') { const l = Math.hypot(b.ax - m2.x, b.az - m2.z); ix = (b.ax - m2.x) / (l || 1); iz = (b.az - m2.z) / (l || 1); spd = 3; if (T > b.st) { b.amb = true; b.state = 'idle'; b.wx = undefined; b.wPause = T + 2; b.nextIdle = T + 4 + Math.random() * 6; } }
     /* to'siqqa tiqilib qolsa — yon tomonga aylanib o'tadi */
     if (spd > 0 && !m2.climbing) { if (m2.speed < spd * .3) b.stuck += dt; else b.stuck = Math.max(0, b.stuck - dt); if (b.stuck > .7) { b.stuck = 0; b.side = (Math.random() < .5 ? -1 : 1) * (1 + Math.random() * .6); b.sideT = T + 1.3; if (b.state === 'come' && T > b.nextPath) { b.nextPath = T + 2.5; const p = findPath(m2.x, m2.z, mv.x, mv.z); if (p && p.length > 1) { b.path = p; b.pi = 0; b.pT = T; } } } }
     const started = b.state === 'hurt' ? false : m2.step(dt, ix, iz, spd);
     WLD.limit(m2);
-    if (m2.climbing) b.face = lerpA(b.face, m2.pose.yaw, Math.min(1, dt * 14)); else if (spd > 0) b.face = lerpA(b.face, Math.atan2(ix, iz), Math.min(1, dt * 10)); else if (b.state === 'idle' || b.state === 'greet') b.face = lerpA(b.face, look, Math.min(1, dt * 5));
+    if (m2.climbing) b.face = lerpA(b.face, m2.pose.yaw, Math.min(1, dt * 14)); else if (spd > 0 && (ix || iz)) b.face = lerpA(b.face, Math.atan2(ix, iz), Math.min(1, dt * 10)); else if (b.state === 'idle' || b.state === 'greet') b.face = lerpA(b.face, look, Math.min(1, dt * 5));
+    if (!isFinite(b.face)) b.face = 0; if (!isFinite(m2.x + m2.y + m2.z)) { const q = spawnSpot(10, 16); m2.place(q[0], q[2], q[1]); }   // NaN himoyasi: bot ko'rinmas bo'lib qolmasin
     b.grp.position.set(m2.x, m2.y, m2.z); b.grp.rotation.y = b.face;
     if (b.state === 'dance') { const dn = pick('Dance (groove)', LOCO.idle); if (b.anim.name() !== dn) b.anim.play(dn, { fade: .2 }); }   // (klip yo'q bo'lsa har kadrda reset bo'lib qotib qolardi)
     else if (b.state === 'idle' || b.state === 'come' || b.state === 'leave' || b.state === 'greet') {
@@ -507,7 +590,7 @@ function makeBot(def) {
     /* kamera ko'rmayotgan bot: animatsiya hisoblanmaydi (CPU tejaladi); uzoqdagi bot: har 3-kadrda */
     if (b.vis) {
       b.acc += dt;
-      if (b.dist < 40 || ++b.fr % 3 === 0) { b.anim.update(b.acc); b.acc = 0; if (m2.climbing) { b.grp.updateMatrixWorld(true); b.rig.apply(m2.pose); } }
+      if (++b.fr >= (b.ae || 1)) { b.fr = 0; b.anim.update(b.acc); b.acc = 0; if (m2.climbing) { b.grp.updateMatrixWorld(true); b.rig.apply(m2.pose); } }
     } else b.acc = 0;
   };
   return b;
@@ -525,9 +608,51 @@ function disposeBot(b) {
 function summon(id) {
   if (!SU) { ui.toast('Botlar uchun SkeletonUtils yuklanmadi (internet?)'); return null; }
   const def = cdef(id); if (!def) return null; let b = botOf(id);
-  if (b) { if (b.state === 'leave' || b.state === 'dance') b.state = 'come'; b.t0 = T; return b; }
+  if (b) { b.amb = false; b.wx = undefined; b.path = null; b.bestD = 1e9; b.bestT = T; if (b.state === 'leave' || b.state === 'dance' || b.state === 'idle') b.state = 'come'; b.t0 = T; return b; }
   while (bots.length >= MAXB) disposeBot(bots.shift());
   const q = spawnSpot(26, 40); b = makeBot(def); b.mv.place(q[0], q[2], q[1]); b.grp.position.set(q[0], q[2], q[1]); bots.push(b); return b;
+}
+/* ---- Botlar o'yin boshidan shaharda yuradi (sayr). Chaqirilganda yangi bot yaratilmaydi — mavjud bot yoniga keladi.
+   Shu bilan model/tekstura/shader GPU ga o'yin boshida (bittadan, bo'sh paytda) yuklanadi, chaqiruv paytida qotish bo'lmaydi. ---- */
+function strollSpot(x, z) {
+  for (let k = 0; k < 10; k++) {
+    const a = Math.random() * 6.283, r = 8 + Math.random() * 18, q = _W.findClear(w.ground, w.cols, x + Math.cos(a) * r, z + Math.sin(a) * r, 1.4, 10), g = WLD.ground(q[0], q[1]);
+    if (g === g && !WLD.solidAt(q[0], q[1], .5, g) && Math.hypot(q[0] - mv.x, q[1] - mv.z) < 95) return q;
+  }
+  return null;
+}
+function strollTick(b, dt, m2) {
+  if (!b.vis && Math.hypot(mv.x - m2.x, mv.z - m2.z) > 140) {   // o'yinchi uzoqlashib ketdi: bot ko'rinmaganda yaqinroqqa ko'chadi
+    const q = spawnSpot(40, 90); m2.place(q[0], q[2], q[1]); b.wx = undefined; b.wPause = T + 1; return;
+  }
+  if (b.wx !== undefined) {
+    const ex = b.wx - m2.x, ez = b.wz - m2.z, l = Math.hypot(ex, ez);
+    if (m2.speed < .3) b.aStuck = (b.aStuck || 0) + dt; else b.aStuck = 0;
+    if (l < 1.4 || T > b.wT || b.aStuck > 1.5) { b.wx = undefined; b.aStuck = 0; b.wPause = T + 3 + Math.random() * 7; }
+    else { b._ix = ex / l; b._iz = ez / l; }
+  } else if (T > (b.wPause || 0)) {
+    const q = strollSpot(m2.x, m2.z);
+    if (q) { b.wx = q[0]; b.wz = q[1]; b.wT = T + 18; b.aStuck = 0; const l0 = Math.hypot(q[0] - m2.x, q[1] - m2.z) || 1; b._ix = (q[0] - m2.x) / l0; b._iz = (q[1] - m2.z) / l0; } else b.wPause = T + 4;
+  }
+}
+let popBusy = false;
+const AMB_MAX = Math.min(MAXB, +Q.get('amb') || (MOB ? 2 : 3));   // sayr qiluvchi botlar soni (?amb=1); ?bots=0 — hammasi o'chiq
+let lastFps = 60;
+function populateBots() {
+  if (!SU || popBusy || Q.get('bots') === '0') return; popBusy = true;
+  const next = () => {
+    if (csOpen || T < 8 || lastFps < 35) { setTimeout(next, 2000); return; }   // o'yin silliq ishlayotgandagina bot yaratiladi
+    const d = CONTACTS.find(c => c.id !== curChar && !botOf(c.id));
+    if (!d || bots.length >= AMB_MAX) { popBusy = false; return; }
+    try {
+      const q = spawnSpot(28, 70), b = makeBot(d); b.amb = true; b.state = 'idle'; b.nextIdle = T + 3 + Math.random() * 5; b.wPause = T + Math.random() * 3;
+      b.mv.place(q[0], q[2], q[1]); b.grp.position.set(q[0], q[2], q[1]); bots.push(b);
+      b.grp.traverse(o => { const ms = o.isMesh || o.isSprite ? (Array.isArray(o.material) ? o.material : [o.material]) : []; ms.forEach(mt => { if (mt && mt.map && R.initTexture) R.initTexture(mt.map); }); });   // tekstura GPU ga hozirdan
+      R.compile(S, cam);
+    } catch (x) { console.warn('[bot]', d.id, x); }
+    setTimeout(next, 1500);
+  };
+  setTimeout(next, 800);
 }
 function dismiss(id) { const b = botOf(id); if (!b) return; const a = Math.atan2(b.mv.x - mv.x, b.mv.z - mv.z); b.state = 'leave'; b.ax = b.mv.x + Math.sin(a) * 40; b.az = b.mv.z + Math.cos(a) * 40; b.st = T + 9; }
 /* Botlar faqat ovoz bilan javob beradi (matnli gap yo'q). Faqat harakat (fn) qaytariladi. */
@@ -735,7 +860,7 @@ stn.addEventListener('click', e => { const b = e.target.closest('button'); if (!
    ===================================================================== */
 const initSel = Promise.resolve();
 let gameOn = false, csOpen = false, csBusy = false, csFirst = false;
-/* rasm fayllari (model emas): Taiman.png, martin.png, girl.png, girl2.png — index.html bilan bir papkada (png / jpg / jpeg / webp). Topilmasa ikon ko'rinadi. */
+/* rasm fayllari (model emas): Taiman.png, girl2.png — index.html bilan bir papkada (png / jpg / jpeg / webp). Topilmasa ikon ko'rinadi. */
 const picCands = d => { const base = d.url.replace(/\.[^.]+$/, ''), out = []; for (const n of [base, d.id, base.toLowerCase()]) for (const x of ['png', 'jpg', 'jpeg', 'webp']) { const u = n + '.' + x; if (!out.includes(u)) out.push(u); } return out; };
 const csEl = document.createElement('div'); csEl.id = 'cs'; csEl.className = 'ui hidden';
 csEl.innerHTML = '<div class="cs-top">Personajni tanlang</div><button class="cs-x">' + ico('x') + '</button><div class="cs-grid"></div>';
@@ -764,6 +889,7 @@ async function closeCarousel(pickId) {
   gameOn = true;      // shahar shu paytdan boshlab chiziladi
   govHold = performance.now() + 3000; vLow = vHigh = 0;   // birinchi soniyalardagi tabiiy qotish (shader/tekstura) sifatni tushirib yubormasin
   prewarmChars();
+  populateBots();
 }
 /* Tanlanmagan personajlarni o'yin boshlangach, bo'sh paytda BITTADAN quramiz (modeli + teksturasi GPU ga + shader). Aks holda bot birinchi marta
    chaqirilganda (yoki personaj almashtirilganda) o'yin 0.1–0.5 s qotardi. SUKUTDA O'CHIQ (qotish manbai bo'lishi mumkin); yoqish: ?prewarm=1. */
@@ -830,7 +956,7 @@ addEventListener('keyup', e => { key[e.code] = 0; if (e.code === 'ShiftLeft') sp
 addEventListener('contextmenu', e => e.preventDefault());
 
 /* ---- asosiy sikl ---- */
-const _pm = new THREE.Matrix4(), _fr = new THREE.Frustum(), _sp = new THREE.Sphere(), tgt = new THREE.Vector3(), back = new THREE.Vector3(), pp = new THREE.Vector3(), pl = new THREE.Vector3(), fpsEl = $('#fps'); let lastTn = 0, tUpd = 0, tRnd = 0, last = 0, fN = 0, fT = 0, camD = 3.0, phoneK = 0, talkK = 0, talkB = null; const tcp = new THREE.Vector3(), tcl = new THREE.Vector3();
+const _pm = new THREE.Matrix4(), _fr = new THREE.Frustum(), _sp = new THREE.Sphere(), tgt = new THREE.Vector3(), back = new THREE.Vector3(), pp = new THREE.Vector3(), pl = new THREE.Vector3(), fpsEl = $('#fps'); let dbgT = 0, lastTn = 0, tUpd = 0, tRnd = 0, tBots = 0, maxDt = 0, spikes = 0, last = 0, fN = 0, fT = 0, camD = 3.0, phoneK = 0, talkK = 0, talkB = null; const tcp = new THREE.Vector3(), tcl = new THREE.Vector3();
 /* f — o'rtacha FPS (0.5 s oynada), cpu — shu oynadagi kadrning CPU vaqti (ms). CPU kadr vaqtining >70% ini yesa — muammo CPU da:
    render aniqligini tushirish foyda bermaydi (faqat xiralashtiradi), shuning uchun faqat ko'rinish masofasi qisqartiriladi. */
 function govern(f, t, cpu) {
@@ -885,7 +1011,7 @@ function heroStep(dt, mx, my, mag) {
 document.addEventListener('visibilitychange', () => { last = 0; govHold = performance.now() + 2500; vLow = vHigh = 0; fN = 0; fT = 0; cpuMs = 0; cpuN = 0; });   // sahifaga qaytganda katta dt va "past FPS" noto'g'ri hisoblanmasin
 function frame(t) {
   const c0 = performance.now();
-  requestAnimationFrame(frame); const rawDt = last ? Math.min(1, (t-last)/1000) : .016, dt = Math.min(.05, rawDt); last = t; T += dt; runLater();
+  requestAnimationFrame(frame); const rawDt = last ? Math.min(1, (t-last)/1000) : .016, dt = Math.min(.05, rawDt); if (last && gameOn) { if (rawDt > maxDt) maxDt = rawDt; if (rawDt > .06 && rawDt < .8) spikes++; } last = t; T += dt; runLater();
   if (csOpen) return;      // tanlash oynasi ochiq: o'yin to'xtab turadi
   if (!gameOn) return;      // personaj tanlanmaguncha shahar na yangilanadi, na chiziladi
   let mx = 0, my = 0, mag = 0;
@@ -898,7 +1024,17 @@ function frame(t) {
   anim.update(dt); footTick();
   if (!carOn && mv.climbing) { hero.updateMatrixWorld(true); rig.apply(mv.pose); }
   else if (!carOn && sit && sitW > .001) { hero.updateMatrixWorld(true); rig.apply(sitPose); }
-  for (let i = bots.length - 1; i >= 0; i--) { bots[i].update(dt); if (bots[i].gone) { disposeBot(bots[i]); bots.splice(i, 1); } }
+  for (const k of ['dumbbell', 'barbell', 'kettle']) { const gp = props[k]; if (gp && gp.visible && !carOn) gp.userData.upd(); }
+  { const t0b = performance.now(); if (bots.length > 1) bots.sort(_bd);   // eng yaqin bot birinchi
+    for (let i = 0; i < bots.length; i++) {
+      const b = bots[i]; b.ad = (b.ad || 0) + dt; b.af = (b.af || 0) + 1;
+      const every = b.vis || b.state === 'greet' || b.state === 'hurt' ? 1 : (b.dist > 140 ? 8 : 4);   // ko'rinmagan bot kamdan-kam hisoblanadi
+      if ((b.af + (b.k || 0)) % every === 0) {
+        if (i === 0 || (b.ov || 0) >= 6 || performance.now() - t0b < BOT_MS) { b.update(Math.min(b.ad, .12)); b.ad = 0; b.ov = 0; } else b.ov = (b.ov || 0) + 1;   // byudjet tugadi — keyingi kadrga
+      }
+    }
+    for (let i = bots.length - 1; i >= 0; i--) if (bots[i].gone) { disposeBot(bots[i]); bots.splice(i, 1); }
+    tBots += performance.now() - t0b; }
   WLD.update(dt, mv.x, mv.z);
   /* mashina tugmasi */
   const cs = carOn ? 'out' : (!phoneMode && !mv.climbing && !sit && Math.hypot(car.x - mv.x, car.z - mv.z) < 5 ? 'in' : '');
@@ -935,15 +1071,23 @@ function frame(t) {
   cam.lookAt(tgt);
   /* KO'RINMAGANNI CHIZMASLIK: kamera ko'rmagan yoki uzoq botlar va mashina chizilmaydi (HD saqlanadi, qotmaydi) */
   cam.updateMatrixWorld(); _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm);
-  { const bR = 85;   // botlar faqat shu radiusda va kamera ko'rgan tomonda chiziladi/animatsiya qilinadi
-    for (const b of bots) { _sp.center.set(b.mv.x, b.mv.y + 1, b.mv.z); _sp.radius = 1.9; b.dist = cam.position.distanceTo(_sp.center); b.vis = b.dist < bR && _fr.intersectsSphere(_sp); b.grp.visible = b.vis; }
+  { const bR = MOB ? 60 : 85;   // botlar faqat shu radiusda va kamera ko'rgan tomonda chiziladi/animatsiya qilinadi
+    let rk = 0;
+    for (const b of bots) {
+      _sp.center.set(b.mv.x, b.mv.y + 1, b.mv.z); _sp.radius = 1.9; b.dist = cam.position.distanceTo(_sp.center); b.vis = b.dist < bR && _fr.intersectsSphere(_sp);
+      if (b.vis) { rk++; if (rk > botCap && b.state !== 'greet') b.vis = false; else b.ae = Math.min(8, (rk <= 1 ? 1 : rk === 2 ? 2 : rk === 3 ? 3 : 4) * (1 + (botBad >> 1))); }   // yaqinlari silliq, uzoqlari siyrak; botCap dan ortig'i chizilmaydi
+      b.grp.visible = b.vis;
+    }
+    if (T > dbgT) { dbgT = T + 1.5;   // diagnostika: chaqirilgan (sayr qilmayotgan) bot nega ko'rinmasligini aniqlash uchun
+      for (const b of bots) if (!b.amb) { let nm = 0, nv = 0, mp = 0; b.mod.traverse(o => { if (o.isMesh) { nm++; if (o.visible) nv++; const ms = Array.isArray(o.material) ? o.material : [o.material]; if (ms[0] && ms[0].map && ms[0].map.image) mp++; } });
+        console.log('[botdbg] ' + b.def.name + ' ' + b.state + ' vis=' + b.vis + ' grp=' + b.grp.visible + ' d=' + b.dist.toFixed(1) + ' bot=(' + b.mv.x.toFixed(1) + ',' + b.mv.y.toFixed(1) + ',' + b.mv.z.toFixed(1) + ') hero=(' + mv.x.toFixed(1) + ',' + mv.y.toFixed(1) + ',' + mv.z.toFixed(1) + ') mesh ' + nv + '/' + nm + ' tex ' + mp + ' scale ' + b.mod.scale.x.toFixed(3) + ' anim=' + b.anim.name()); } }
     _sp.center.set(car.x, car.y + .8, car.z); _sp.radius = 3.4; car.g.visible = carOn || (cam.position.distanceTo(_sp.center) < 150 && _fr.intersectsSphere(_sp)); }
-  const tn = WLD.cull(cam.position);   // radiusdan tashqari shahar bo'laklari chizilmaydi
+  const tn = WLD.cull(cam.position, _fr);   // radiusdan tashqari shahar bo'laklari chizilmaydi
   w.follow(cam.position);   // osmon gumbazi kameraning shu kadrdagi o'rniga ergashadi (avval bir kadr orqada qolardi)
   const c1 = performance.now(); R.render(S, cam); const c2 = performance.now(); lastTn = tn; tUpd += c1 - c0; tRnd += c2 - c1;
   /* statistika: 0.5 s dan uzoq "qotish" (sahifa almashtirish, oyna ochilishi) o'rtachaga qo'shilmaydi — sifat bejiz tushmasin */
   if (rawDt < .5) { fN++; fT += rawDt; cpuMs += performance.now() - c0; cpuN++; }
-  if (fT >= .5) { const f = fN/fT, cpu = cpuN ? cpuMs/cpuN : 0; const nF = Math.max(1, cpuN), u = tUpd / nF, r = tRnd / nF; fN = 0; fT = 0; cpuMs = 0; cpuN = 0; tUpd = 0; tRnd = 0; if (((t/500|0) & 1) === 0) fpsEl.textContent = Math.round(f)+' fps · '+R.domElement.width+'×'+R.domElement.height+' · '+(ADAPT ? 'L'+lvl : 'L0')+'\n'+R.info.render.calls+' dc · '+Math.round(R.info.render.triangles/1000)+'k · bo\'lak '+lastTn+'/'+WLD.tileCount()+' · bot '+bots.filter(b => b.vis).length+'\nlogika '+u.toFixed(1)+' ms · render '+r.toFixed(1)+' ms'; govern(f, t, cpu); }
+  if (fT >= .5) { const f = fN/fT, cpu = cpuN ? cpuMs/cpuN : 0; const nF = Math.max(1, cpuN), u = tUpd / nF, r = tRnd / nF; fN = 0; fT = 0; cpuMs = 0; cpuN = 0; tUpd = 0; tRnd = 0; const bm = tBots / nF; tBots = 0; botGov(bm, t); const mx = Math.round(maxDt * 1000), sp = spikes, fd = WLD.takeFirst ? WLD.takeFirst() : 0; maxDt = 0; spikes = 0; lastFps = f; if (((t/500|0) & 1) === 0) fpsEl.textContent = Math.round(f)+' fps · '+R.domElement.width+'×'+R.domElement.height+' · '+(ADAPT ? 'L'+lvl : 'L0')+'\n'+R.info.render.calls+' dc · '+Math.round(R.info.render.triangles/1000)+'k/'+Math.round(triB/1000)+'k · bo\'lak '+lastTn+'/'+WLD.tileCount()+' · bot '+bots.filter(b => b.vis).length+'/'+botCap+' '+bm.toFixed(1)+'ms'+'\nlogika '+u.toFixed(1)+' ms · render '+r.toFixed(1)+' ms\nmaks '+mx+' ms · sakrash '+sp+' · yangi bo\'lak '+fd; govern(f, t, cpu); triGov(f, t); }
 }
 window.__game = { hero, mv, bots, car, ui, get anim() { return anim; }, get rig() { return rig; }, clips, WLD, selectChar, toggleSit, get sit() { return sit; }, strike, summon, dismiss, playAct, enterCar, exitCar, key, get act() { return act; }, get carOn() { return carOn; }, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, set face(v) { face = v; }, T: () => T };
 requestAnimationFrame(frame);

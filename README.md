@@ -1,3 +1,12 @@
+# Sport jihozlari: gantel, shtanga, girya (yangilanish)
+Almashtiring: `main.js` (qolgani o'zgarmagan).
+- Avval "Sport" animatsiyalari (Gantel, Shtanga bilan o'tirish, Shtanga tortish, Girya) jihozsiz o'ynardi. Endi jihoz chiziladi:
+  - **Dumbbell curls** — har qo'lda bittadan gantel.
+  - **Barbell back squat** va **Deadlift** — shtanga ikki qo'l o'rtasida (qora va qizil disklar, xrom dasta).
+  - **Kettlebell swing** — girya, dastasi qo'llarda, tanasi qo'l yo'nalishi bo'ylab osilib turadi.
+- Jihoz har kadr qo'l suyaklariga qarab joylanadi (qo'l o'rtasi va qo'llar yo'nalishi), animatsiya tugasa yashirinadi. Rasm fayl kerak emas.
+- Sozlash: `makeGymProps` (main.js) — o'lchamlar metrda (disk radiusi .225, gantel boshi .06 va h.k.).
+
 # Radio (yangilanish)
 Almashtiring: `main.js`, `style.css`. Yangi fayl: `music_game.mp3` (25.6 MB → 8.5 MB, mono 32 kbps) — `index.html` yonida tursin.
 - Mashinaga o'tirganda radio o'zi chalinadi (silliq ovoz ko'tarilishi), tushganda silliq o'chadi.
@@ -120,3 +129,28 @@ Modelda tirmashish animatsiyasi yoʻq, shuning uchun qoʻl va oyoq suyaklari (IK
 
 ## Eslatma
 "Oʻyinchilar" oʻyin ichidagi botlar (haqiqiy onlayn oʻyinchilar uchun server kerak).
+
+# Uchburchak byudjeti (qotish tuzatildi)
+Almashtiring: `main.js`, `worlds.js`.
+- Sabab: telefonda kadrda ~487k uchburchak chizilardi (render ~148 ms, 6 fps). GPU juda og'ir edi, `logika` esa 10 ms edi.
+- Endi kadrda chiziladigan uchburchaklar soni **chegaralanadi** (telefonda 170k dan boshlanadi). Kameraga eng yaqin bo'laklar birinchi chiziladi, byudjet tugagach uzoqlari chizilmaydi, tuman o'sha chegaragacha yaqinlashadi (chekka sezilmaydi).
+- Byudjet FPS ga qarab o'zi moslanadi: FPS < 40 bo'lsa kamayadi (eng kami 45k), ~4 s barqaror > 55 bo'lsa sekin oshadi.
+- FPS satrida: `487k/170k` = chizilayotgan uchburchaklar / joriy byudjet.
+- Sozlash: `?tri=120000` — qat'iy byudjet (moslashuvsiz). Qo'shimcha: `?fs=1` (orqa yuzlar o'chadi), `?tile=128` (bo'laklar kattaroq).
+
+# Botlar o'yin boshidan shaharda yuradi (qotish tuzatildi)
+Almashtiring: `main.js`.
+- Sabab: bot chaqirilganda yangi bot yaratilardi (model nusxasi, materiallar, tekstura GPU ga, shader) — shu paytda FPS tushardi.
+- Endi o'yin boshlangach boshqa personajlar bo'sh paytda, **bittadan (1.5 s oralig'ida)** yaratiladi va shaharda sayr qilib yuradi (tekstura GPU ga oldindan yuklanadi).
+- Telefon/chaqiruv: bot yangi yaratilmaydi, yuribdigan bot yoningizga keladi. "Ket" desangiz, o'chirilmaydi — yana shaharda sayr qiladi.
+- Siz uzoqlashsangiz (140 m dan ortiq) bot ko'rinmaganda yaqinroqqa ko'chadi. Qahramonni almashtirsangiz, yangi qahramonning nusxasi bot bo'lib qolmaydi.
+- Botlar soni: telefonda 3 gacha, kompyuterda 5 gacha (MAXB).
+
+# CPU byudjeti: ko'rinmagan botlar va xarita chizilmaydi, CPU doim bo'sh joyga ega
+Almashtiring: `main.js` (+ `worlds.js` avvalgi byudjetli versiyada).
+- Kamera qaramagan tomondagi **shahar bo'laklari** va **botlar** chizilmaydi (bo'laklar frustum bo'yicha, uchburchak byudjeti faqat ko'rinadiganlarga sarflanadi).
+- **Botlar uchun CPU byudjeti** (`BOT_MS`: telefonda 3 ms, kompyuterda 4 ms): eng yaqin bot har kadr yangilanadi, qolganlari byudjet tugasa keyingi kadrga qoladi. Ko'rinmagan botlar har 4–8 kadrda hisoblanadi.
+- Ko'rinadigan botlar soni `botCap` dan oshmaydi (eng yaqinlari chiziladi). Bir joyda 4 ta bot ko'rinsa, yaqinlari silliq, uzoqlari siyrak animatsiya qilinadi.
+- Avtomatik moslashuv: bot CPU vaqti byudjetning 80% idan oshsa animatsiya siyraklashadi, so'ng botCap kamayadi; bo'sh bo'lsa asta tiklanadi.
+- Yo'l qidirish (A*) kadrda 4 ms dan oshmaydi (avval 10 ms).
+- FPS satrida: `bot ko'rinadigan/botCap  bot-CPU ms`.
